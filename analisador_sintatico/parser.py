@@ -3,17 +3,30 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from grammar import (
-    ENDMARKER,
-    EPSILON,
-    GRAMMAR,
-    START_SYMBOL,
-    GrammarAnalysis,
-    Production,
-    analyze_grammar,
-    format_production,
-    ordered_symbols,
-)
+if __package__:
+    from .grammar import (
+        ENDMARKER,
+        EPSILON,
+        GRAMMAR,
+        START_SYMBOL,
+        GrammarAnalysis,
+        Production,
+        analyze_grammar,
+        format_production,
+        ordered_symbols,
+    )
+else:
+    from grammar import (
+        ENDMARKER,
+        EPSILON,
+        GRAMMAR,
+        START_SYMBOL,
+        GrammarAnalysis,
+        Production,
+        analyze_grammar,
+        format_production,
+        ordered_symbols,
+    )
 
 
 @dataclass(frozen=True)
@@ -25,7 +38,7 @@ class ParserToken:
 
     @property
     def trace_label(self) -> str:
-        if self.terminal in {"id", "num"}:
+        if self.terminal in {"id", "num", "char_lit"}:
             return f"{self.terminal}({self.lexeme})"
         return self.terminal
 
@@ -77,6 +90,8 @@ def normalize_token(token: Any) -> ParserToken:
         terminal = "id"
     elif token.type in {"INTEGER_LITERAL", "FLOAT_LITERAL"}:
         terminal = "num"
+    elif token.type == "CHAR_LITERAL":
+        terminal = "char_lit"
     elif token.type == "EOF":
         terminal = ENDMARKER
     else:
@@ -89,11 +104,16 @@ def normalize_tokens(tokens: Iterable[Any]) -> list[ParserToken]:
 
 
 class PredictiveParser:
-    def __init__(self, analysis: GrammarAnalysis | None = None) -> None:
-        self.analysis = analysis or analyze_grammar()
-        self.nonterminals = set(GRAMMAR)
+    def __init__(
+        self,
+        analysis: GrammarAnalysis | None = None,
+        *,
+        grammar: dict[str, tuple[Production, ...]] = GRAMMAR,
+    ) -> None:
+        self.analysis = analysis or analyze_grammar(grammar)
+        self.nonterminals = set(grammar)
 
-    def parse(self, lexical_tokens: Iterable[Any]) -> ParseResult:
+    def parse(self, lexical_tokens: Iterable[Any], *, collect_trace: bool = True) -> ParseResult:
         tokens = normalize_tokens(lexical_tokens)
         if not tokens or tokens[-1].terminal != ENDMARKER:
             last = tokens[-1] if tokens else ParserToken(ENDMARKER, "", 1, 1)
@@ -112,8 +132,9 @@ class PredictiveParser:
         while stack:
             top, node = stack[-1]
             current = tokens[min(index, len(tokens) - 1)]
-            stack_text = " ".join(symbol for symbol, _ in stack)
-            input_text = " ".join(token.trace_label for token in tokens[index:])
+            if collect_trace:
+                stack_text = " ".join(symbol for symbol, _ in stack)
+                input_text = " ".join(token.trace_label for token in tokens[index:])
 
             if top in self.nonterminals:
                 production = self.analysis.table.get((top, current.terminal))
@@ -143,8 +164,9 @@ class PredictiveParser:
                 errors.append(self._stack_error(top, current))
                 action = f"erro: inserir simbolicamente {top}"
 
-            trace.append(TraceStep(step, stack_text, input_text, action))
-            step += 1
+            if collect_trace:
+                trace.append(TraceStep(step, stack_text, input_text, action))
+                step += 1
 
         accepted = not errors and index == len(tokens)
         return ParseResult(accepted, errors, trace, root)
